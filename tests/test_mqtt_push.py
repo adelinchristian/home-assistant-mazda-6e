@@ -621,6 +621,30 @@ def test_coordinator_push_updates_only_affected_vehicle_without_fetching(coordin
     assert coordinator.mqtt_diagnostics["seconds_since_report"] >= 0
 
 
+def test_rear_window_heater_survives_https_refresh(coordinator_context, modules):
+    module, Hass = coordinator_context
+    _, _, mqtt = modules
+
+    async def scenario():
+        coordinator = module.Mazda6eCoordinator(Hass(), None, None)
+        coordinator.data = vehicle_data()
+        snapshot = vehicle_data(updated=300)
+        snapshot[1]["status"]["hvac"] = {"defrostStatus": 0}
+        coordinator._async_fetch_full_data = AsyncMock(return_value=snapshot)
+
+        assert mqtt.status_patch({"rearDefrosterSwitch": 2}) == {}
+        for timestamp, state in ((200, 1), (400, 0)):
+            patch = mqtt.status_patch({"lastUpdatedAt": timestamp, "rearDefrosterSwitch": state})
+            coordinator._handle_mqtt_update(1, patch)
+            coordinator.data = await coordinator._async_update_data()
+            assert coordinator.data[1]["status"]["hvac"] == {
+                "defrostStatus": 0, "rearDefrostStatus": state,
+            }
+            assert "hvac" not in coordinator.data[2]["status"]
+
+    asyncio.run(scenario())
+
+
 def test_reports_during_full_refresh_preserve_chronological_order(coordinator_context):
     module, Hass = coordinator_context
 
@@ -1042,6 +1066,8 @@ def test_charging_session_partial_reports(modules):
         ({"batteryChargeStatus": 1, "chargeStatus": 3,
           "chargeCurrentVal": 44}, {"chargeStatus": 6, "chargeConStatus": 1, "chargeCurrent": 44}),
         ({"acChargeGunConnectionState": 0}, {"chargeStatus": 6, "chargeConStatus": 1, "chargeCurrent": 44}),
+        ({"batteryChargeStatus": 2, "chargeStatus": 1, "chargeCurrentVal": 0},
+         {"chargeStatus": 4, "chargeConStatus": 1, "chargeCurrent": 0}),
         ({"batteryChargeStatus": 0, "chargeStatus": 1, "chargeCurrentVal": 0,
           "acChargeGunConnectionState": 0, "dcDhargeGunConnectionState": 0},
          {"chargeStatus": 0, "chargeConStatus": 0, "chargeCurrent": 0, "dcChargeGunConnectStatus": 0}),
